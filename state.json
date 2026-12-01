@@ -5,14 +5,10 @@
     "MB7011|돌비시네마|어벤져스|schedule"
   ],
   "block_warned": false,
-  "blocked": true,
-  "blocked_at": "2026-12-01T14:15:39+09:00",
-  "blocked_sites": [
-    "예매목록"
-  ],
-  "blocked_until": {
-    "예매목록": "2026-12-01T15:31:26+09:00"
-  },
+  "blocked": false,
+  "blocked_at": null,
+  "blocked_sites": [],
+  "blocked_until": {},
   "gates": {
     "0089": {
       "dates": [
@@ -104,8 +100,8 @@
   "initialized": true,
   "last_block_warn": 1796053607.9507987,
   "last_full_scan": "2026-12-01T15:18:29+09:00",
-  "last_run": "2026-12-01T15:18:51+09:00",
-  "run_no": 83633,
+  "last_run": "2026-12-01T15:33:55+09:00",
+  "run_no": 83637,
   "screen_counts": {},
   "seen": [
     "D|0089|20261202",
