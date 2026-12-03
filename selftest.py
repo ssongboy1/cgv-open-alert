@@ -524,14 +524,14 @@ def test_block_recovery(fake):
 
         watcher.cycle(cfg, dry_run=False)
         check("정상으로 돌아오면 복구를 알린다  <- 없으면 죽은 줄 안다",
-              any("정상으로 돌아왔습니다" in t for t in sent), sent)
+              any("조회 정상 복구" in t for t in sent), sent)
         check("복구를 알렸으면 차단 기록을 지운다",
               not watcher.load_state().get("blocked"))
 
         sent.clear()
         watcher.cycle(cfg, dry_run=False)
         check("복구 알림은 한 번만 보낸다",
-              not any("정상으로 돌아왔습니다" in t for t in sent), sent)
+              not any("조회 정상 복구" in t for t in sent), sent)
 
         # 복구 알림 전송이 실패했을 때. 재시도 신호는 blocked 가 아니라
         # blocked_at 이다. run_once 가 정상 복귀 시 blocked 를 내리기 때문에
@@ -551,7 +551,7 @@ def test_block_recovery(fake):
         notifier.send = lambda text, **kw: sent.append(text)
         watcher.cycle(cfg, dry_run=False)
         check("전송이 실패했으면 다음 실행에서 복구 알림을 다시 보낸다",
-              any("정상으로 돌아왔습니다" in t for t in sent), sent)
+              any("조회 정상 복구" in t for t in sent), sent)
         check("다시 보냈으면 그때 기록을 지운다",
               watcher.load_state().get("blocked_at") is None)
     finally:
@@ -599,7 +599,7 @@ def test_block_flapping(fake):
         sent.clear()
         watcher.cycle(cfg, dry_run=False)
         # 감시 대상이 내보내는 정상 알림과 섞이지 않게 복구 알림만 센다.
-        rec = [t for t in sent if "정상으로 돌아왔습니다" in t]
+        rec = [t for t in sent if "조회 정상 복구" in t]
         check("경고가 안 나갔으면 복구 알림도 안 나간다  <- 이게 스팸의 원인이었다",
               not rec, rec)
         check("기록은 조용히 치운다",
@@ -609,7 +609,7 @@ def test_block_flapping(fake):
         for _ in range(5):
             watcher.mark_blocked(cfg)
             watcher.cycle(cfg, dry_run=False)
-        rec = [t for t in sent if "정상으로 돌아왔습니다" in t]
+        rec = [t for t in sent if "조회 정상 복구" in t]
         check("다섯 번 깜빡여도 복구 알림은 0건", not rec, rec)
 
         # 반대로, 진짜 경고가 나간 뒤에는 복구를 알린다
@@ -619,7 +619,7 @@ def test_block_flapping(fake):
         sent.clear()
         watcher.cycle(cfg, dry_run=False)
         check("경고가 나갔으면 복구도 알린다  <- 막혔다고만 하고 끝나면 안 된다",
-              any("정상으로 돌아왔습니다" in t for t in sent), sent)
+              any("조회 정상 복구" in t for t in sent), sent)
         check("복구를 알렸으면 표시를 내린다",
               not watcher.load_state().get("block_warned"))
     finally:
@@ -1555,6 +1555,46 @@ def test_site_error_does_not_kill_cycle(fake):
         megabox_api.get_gate, megabox_api.get_schedules = saved
 
 
+def test_message_chain_name(fake):
+    """알림 제목에 극장사를 박아두면 안 된다.
+
+    실제로 나갔던 버그다. 메가박스 예매가 열렸는데 알림 제목이
+    'CGV 예매 오픈!' 으로 나갔다. 본문에는 '메가박스' 가 제대로 찍혀
+    있어서 본문만 보던 테스트가 이걸 놓쳤다. 그래서 여기서는 제목을 본다.
+    """
+    print("\n[31] 알림 제목의 극장사 이름")
+
+    def rows_for(site):
+        return [row(site, "A1", "어벤져스: 둠스데이", D1, "1930",
+                    grade="돌비시네마", fmt="돌비시네마")]
+
+    mb = watcher.build_schedule_message(
+        "대구신세계(동대구)", "어벤져스: 둠스데이",
+        rows_for("MB7011"), site_no="MB7011")
+    cgv = watcher.build_schedule_message(
+        "대구", "오디세이", rows_for("0345"), site_no="0345")
+
+    mb_head, cgv_head = mb.split("\n")[0], cgv.split("\n")[0]
+    check("메가박스 알림 제목에 '메가박스'", "메가박스" in mb_head, mb_head)
+    check("메가박스 알림 제목에 'CGV' 가 없다  <- 이게 나갔던 버그",
+          "CGV" not in mb_head, mb_head)
+    check("CGV 알림 제목에는 'CGV'", "CGV" in cgv_head, cgv_head)
+    check("메가박스 알림 어디에도 CGV 가 없다", "CGV" not in mb, mb)
+
+    # 영화 단위 알림도 같은 규칙
+    mv = watcher.build_movie_message(
+        "대구신세계(동대구)", "어벤져스: 둠스데이",
+        rows_for("MB7011"), site_no="MB7011")
+    check("영화 단위 알림도 메가박스로 나온다", "메가박스" in mv.split("\n")[0],
+          mv.split("\n")[0])
+    check("영화 단위 알림에 CGV 가 없다", "CGV" not in mv, mv)
+
+    # 극장사와 무관한 알림은 한쪽 이름을 쓰지 않는다
+    rec = watcher.build_recovered_message("2026-12-03T15:49:00+09:00")
+    check("복구 알림은 극장사를 못 박지 않는다  <- 메가박스 복구일 수도 있다",
+          "CGV" not in rec, rec)
+
+
 def main():
     fake = FakeCgv().install()
     try:
@@ -1588,6 +1628,7 @@ def main():
         test_listing_watch(fake)
         test_block_backoff(fake)
         test_site_error_does_not_kill_cycle(fake)
+        test_message_chain_name(fake)
     finally:
         fake.restore()
 

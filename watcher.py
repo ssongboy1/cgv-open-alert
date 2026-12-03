@@ -413,7 +413,8 @@ def prune_seen(seen, alive_movie_keys=None):
 def build_schedule_message(site_nm, mov_nm, rows, site_no=""):
     esc = html.escape
     lines = [
-        "\U0001F3AC <b>CGV 예매 오픈!</b>",
+        # 극장사를 박아두면 안 된다. 이 메시지는 메가박스에도 나간다.
+        "\U0001F3AC <b>{} 예매 오픈!</b>".format(chains.label(site_no)),
         "",
         "\U0001F4CD {} {}".format(chains.label(site_no), esc(site_nm)),
         "\U0001F39E {}".format(esc(mov_nm)),
@@ -541,23 +542,25 @@ def build_screen_message(site_nm, screen, prev, cur, site_no=""):
 
 
 def build_blocked_message(blocked, cfg=None):
-    """일부 지점만 403 일 때의 경고. 나머지는 계속 돈다는 걸 분명히 한다."""
+    """조회가 막혔다는 알림. 짧게.
+
+    설명과 오류 원문을 길게 붙여 보냈더니 읽히지 않았다. 사실만 적는다.
+    어차피 막힌 동안은 할 수 있는 일이 없고, 풀리면 복구 알림이 간다.
+    자세한 내용은 state.json 의 blocked_sites 와 워크플로 로그에 남는다.
+    """
     esc = html.escape
-    lines = ["\u26A0\uFE0F <b>일부 지점 조회가 403으로 막혔습니다.</b>", ""]
-    for site_no in sorted(blocked):
-        lines.append("  · {} {}".format(chains.label(site_no), esc(str(site_no))))
-    hours = block_warn_hours(cfg or {})
-    lines += [
-        "",
-        "막힌 지점만 건너뛰고 <b>나머지 감시는 그대로 돌아갑니다.</b> "
-        "다음 실행에서 자동으로 다시 시도하고, 풀리면 복구 알림을 보냅니다.",
-        "",
-        "이 경고는 {:g}시간에 한 번만 보냅니다.".format(hours),
-        "",
-        "<code>{}</code>".format(
-            esc(str(blocked[sorted(blocked)[0]])[:300])),
-    ]
-    return "\n".join(lines)
+    # 지점번호 대신 설정에 적힌 이름으로 보여준다. '0345' 보다 '대구' 가 낫다.
+    named = {t["site_no"]: t.get("site_nm", t["site_no"])
+             for t in (cfg or {}).get("targets", []) if t.get("site_no")}
+
+    def label_of(key):
+        key = str(key)
+        if key in named:
+            return "{} {}".format(chains.label(key), esc(named[key]))
+        return esc(key)
+
+    return "\u26A0\uFE0F <b>조회 막힘 (403)</b>\n{}".format(
+        ", ".join(label_of(k) for k in sorted(blocked)))
 
 
 def build_recovered_message(blocked_at):
@@ -566,15 +569,11 @@ def build_recovered_message(blocked_at):
     차단 경고만 보내고 끝나면 감시가 아예 죽은 건지 알 수 없다.
     다시 정상 조회되는 순간 한 번 알려서 살아 있음을 확인시켜 준다.
     """
-    lines = ["✅ <b>CGV 접근이 정상으로 돌아왔습니다.</b>", ""]
     try:
         when = datetime.fromisoformat(blocked_at).strftime("%H:%M")
-        lines.append("{}에 403으로 막혔지만 지금은 정상 조회됩니다.".format(when))
+        return "✅ <b>조회 정상 복구</b>\n{}부터 막혀 있었습니다.".format(when)
     except (TypeError, ValueError):
-        lines.append("403으로 막혔지만 지금은 정상 조회됩니다.")
-    lines += ["감시를 계속합니다.", "",
-              datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")]
-    return "\n".join(lines)
+        return "✅ <b>조회 정상 복구</b>"
 
 
 # ---------------------------------------------------------------- 감시
@@ -1131,7 +1130,7 @@ def cycle(cfg, dry_run):
     if was_first and not dry_run and cfg["targets"]:
         try:
             notifier.send(
-                "✅ <b>CGV 예매 오픈 알리미가 시작됐습니다.</b>\n\n"
+                "✅ <b>예매 오픈 알리미가 시작됐습니다.</b>\n\n"
                 + "\n".join("  · " + describe(t) for t in cfg["targets"])
                 + "\n\n현재 열려 있는 회차는 기준선으로 저장했고, "
                   "이제부터 <b>새로 열리는 것</b>만 알려드립니다."
@@ -1163,13 +1162,7 @@ def main():
             if mark_blocked(cfg):
                 try:
                     notifier.send(
-                        "⚠️ <b>CGV 접근이 403으로 차단됐습니다.</b>\n\n"
-                        "Cloudflare가 이번 요청을 봇으로 판정했습니다. "
-                        "이번 조회만 건너뛰고 <b>다음 실행에서 자동으로 다시 "
-                        "시도</b>합니다. 정상으로 돌아오면 복구 알림을 보냅니다.\n\n"
-                        "복구 알림 없이 이 경고만 계속 반복되면 그때는 "
-                        "cgv_api.UA 를 확인해야 합니다.\n\n"
-                        "<code>{}</code>".format(html.escape(str(exc)[:500]))
+                        "⚠️ <b>조회 막힘 (403)</b>"
                     )
                 except Exception as inner:
                     log("경고 알림도 실패: {}".format(inner))
