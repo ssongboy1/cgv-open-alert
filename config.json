@@ -25,6 +25,6 @@
     "end": 7,
     "slowdown": 10
   },
-  "full_scan_every_minutes": 30,
+  "full_scan_every_minutes": 5,
   "block_warn_hours": 24
 }
