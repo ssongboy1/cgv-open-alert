@@ -1224,10 +1224,14 @@ def test_two_date_targets(fake):
     # 드디어 12/16 이 열린다
     fake.set("0345", DFAR, [])
     msgs, state = run(cfg, state)
-    check("12/16 이 열리면 두 대상이 각각 알린다  <- 노린 쪽과 아무거나 쪽",
-          len(msgs) == 2, [m[0][:30] for m in msgs])
-    check("둘 다 12/16 을 가리킨다",
-          all(watcher.fmt_date(DFAR) in m[0] for m in msgs), [m[0][:40] for m in msgs])
+    # 같은 지점·같은 날짜는 두 대상이 걸려 있어도 한 번만 알린다.
+    # 둘이 가리키는 사건이 같기 때문이다(키도 같다). 예전에는 두 번
+    # 나갔는데, 실제로 돌비시네마 감시와 전 상영관 감시가 같은 회차를
+    # 두 번씩 알리는 사고로 이어졌다.
+    check("같은 날짜는 대상이 둘이어도 한 번만 알린다  <- 중복 방지",
+          len(msgs) == 1, [m[0][:30] for m in msgs])
+    check("그 알림이 12/16 을 가리킨다",
+          watcher.fmt_date(DFAR) in msgs[0][0], msgs[0][0])
 
     msgs, state = run(cfg, state)
     check("두 번 알리지 않는다", not msgs, msgs)
@@ -1595,6 +1599,77 @@ def test_message_chain_name(fake):
           "CGV" not in rec, rec)
 
 
+def test_overlapping_targets_no_duplicate(fake):
+    """겹치는 두 대상이 같은 회차를 두 번 알리면 안 된다.
+
+    2026-12-03 에 실제로 나간 사고다. 메가박스 동대구에 '돌비시네마'
+    감시와 '전 상영관' 감시를 같이 걸어뒀는데, 돌비 회차가 양쪽에 다
+    걸려 알림이 두 건씩 갔다. seen 은 전송에 성공한 뒤에야 갱신되므로
+    한 사이클 안에서는 두 대상 모두 '새 회차' 로 본 것이다.
+
+    지켜야 할 것은 '메시지가 한 건' 이 아니라 '한 회차가 두 메시지에
+    들어가지 않는 것' 이다. 두 대상이 서로 다른 회차를 알리는 것은 맞다.
+    """
+    print("\n[32] 겹치는 대상의 중복 알림")
+    fake.reset()
+
+    def keys_in(msgs):
+        """메시지들이 담은 회차 키 전부 (중복 포함)."""
+        out = []
+        for _text, ks, _kb in msgs:
+            out.extend(ks)
+        return out
+
+    saved = (megabox_api.get_gate, megabox_api.get_schedules)
+    megabox_api.get_gate = lambda site: {"screens": {}, "dates": [D1]}
+    megabox_api.get_schedules = lambda site, ymd: [
+        row("MB7011", "A1", "어벤져스: 둠스데이", D1, "1930",
+            scns="01", grade="돌비시네마", fmt="돌비시네마"),
+        row("MB7011", "A1", "어벤져스: 둠스데이", D1, "1600",
+            scns="03", grade="일반", fmt="2D"),
+    ]
+    try:
+        dolby = {"site_no": "MB7011", "site_nm": "동대구", "screen": "돌비시네마",
+                 "movie_keyword": "어벤져스", "notify": "schedule"}
+        allscr = {"site_no": "MB7011", "site_nm": "동대구", "screen": "ALL",
+                  "movie_keyword": "어벤져스", "notify": "schedule"}
+        cfg = config(dolby, allscr)
+        state = dict(fresh_state(), initialized=True,
+                     baselined=[watcher.target_id(dolby),
+                                watcher.target_id(allscr)])
+        msgs, state = run(cfg, state)
+
+        ks = keys_in(msgs)
+        check("같은 회차가 두 번 알려지지 않는다  <- 이게 나갔던 사고",
+              len(ks) == len(set(ks)), ks)
+        check("돌비 회차는 정확히 한 번만",
+              ks.count("MB7011|A1|{}|1930|01".format(D1)) == 1, ks)
+        check("일반관 회차도 한 번은 알린다",
+              "MB7011|A1|{}|1600|03".format(D1) in ks, ks)
+
+        msgs, state = run(cfg, state)
+        check("다음 점검에는 조용하다", not msgs, msgs)
+
+        # 돌비에 새 회차가 하나 생기면 한 번만 알린다
+        megabox_api.get_schedules = lambda site, ymd: [
+            row("MB7011", "A1", "어벤져스: 둠스데이", D1, "1930",
+                scns="01", grade="돌비시네마", fmt="돌비시네마"),
+            row("MB7011", "A1", "어벤져스: 둠스데이", D1, "1600",
+                scns="03", grade="일반", fmt="2D"),
+            row("MB7011", "A1", "어벤져스: 둠스데이", D1, "2230",
+                scns="01", grade="돌비시네마", fmt="돌비시네마"),
+        ]
+        state["last_full_scan"] = old_scan_time()   # 정기 스캔이 돌게
+        msgs, state = run(cfg, state)
+        ks = keys_in(msgs)
+        check("새 돌비 회차를 알린다",
+              "MB7011|A1|{}|2230|01".format(D1) in ks, ks)
+        check("그것도 한 번만  <- 겹치는 대상이 또 알리면 안 된다",
+              len(ks) == len(set(ks)) == 1, ks)
+    finally:
+        megabox_api.get_gate, megabox_api.get_schedules = saved
+
+
 def main():
     fake = FakeCgv().install()
     try:
@@ -1629,6 +1704,7 @@ def main():
         test_block_backoff(fake)
         test_site_error_does_not_kill_cycle(fake)
         test_message_chain_name(fake)
+        test_overlapping_targets_no_duplicate(fake)
     finally:
         fake.restore()
 

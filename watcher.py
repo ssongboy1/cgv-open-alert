@@ -653,6 +653,12 @@ def run_once(cfg, state, dry_run=False):
     # 403 을 맞은 조회는 잠시 쉰다. 막힌 문을 5분마다 두드려봐야
     # 거절만 쌓이고, 그 사이 알림이 늦어지는 것도 아니다.
     failed = set()        # 차단이 아닌 일시 실패. 쉬지 않고 바로 재시도한다.
+    # 이번 실행에서 이미 알리기로 한 키. seen 은 '전송 성공' 뒤에야
+    # 갱신되므로, 한 사이클 안에서 겹치는 두 대상(돌비시네마와 전 상영관
+    # 같은)이 같은 회차를 각각 알리는 일이 생긴다. 2026-12-03 에 실제로
+    # 돌비 회차가 두 번씩 나갔다. seen 에 미리 넣으면 전송이 실패해도
+    # 보낸 것으로 쳐버리므로, 이번 실행에서만 쓰는 집합을 따로 둔다.
+    claimed = set()
     waiting = waiting_until(state)
     retry_at = {k: v.isoformat(timespec="seconds") for k, v in waiting.items()}
     backoff_until = (datetime.now(KST)
@@ -713,7 +719,7 @@ def run_once(cfg, state, dry_run=False):
                 if not keyword or not matches(m.get("movNm"), keyword):
                     continue
                 key = listing_key(m.get("movNo"), m.get("movNm"))
-                if key not in seen:
+                if key not in seen and key not in claimed:
                     fresh[key] = m
             # 0건이어도 기준선은 잡은 것으로 친다. 아직 안 올라온 영화를
             # 기다리는 게 이 감시의 목적이다.
@@ -729,6 +735,7 @@ def run_once(cfg, state, dry_run=False):
                 continue
             for key, m in sorted(fresh.items()):
                 log("  {}: '{}' 올라옴".format(label, m.get("movNm")))
+                claimed.add(key)
                 messages.append((
                     build_listing_message(m.get("movNm"), m.get("atktRate")),
                     [key],
@@ -829,7 +836,7 @@ def run_once(cfg, state, dry_run=False):
             prev = counts.get(tid)
             key = screen_key(site_no, screen, cur)
             baselined.add(tid)
-            if key in seen:
+            if key in seen or key in claimed:
                 counts[tid] = cur
                 log("  {}: {} -> {} (알린 적 있음)".format(
                     label, why, _fmt_count(cur)))
@@ -846,6 +853,7 @@ def run_once(cfg, state, dry_run=False):
             # 것으로 인정'했을 때(= seen 에 들어갔을 때)만 위 가지에서
             # 한다. 지금 갱신해버리면 전송이 실패해 다시 보낼 때
             # '3편 -> 3편' 처럼 직전 값이 사라진 메시지가 나간다.
+            claimed.add(key)
             messages.append((
                 build_screen_message(site_nm, screen, prev, cur, site_no),
                 [key], booking_button(site_no, site_nm)))
@@ -858,7 +866,8 @@ def run_once(cfg, state, dry_run=False):
             dates = [d for d in snap.get("dates", [])
                      if not wanted or d in wanted]
             fresh = {date_key(site_no, d): d for d in dates
-                     if date_key(site_no, d) not in seen}
+                     if date_key(site_no, d) not in seen
+                     and date_key(site_no, d) not in claimed}
             # 0건이어도 기준선은 잡은 것으로 친다. 아직 안 열린 날짜를
             # 노리는 게 바로 이 기능의 목적이다.
             baselined.add(tid)
@@ -872,6 +881,7 @@ def run_once(cfg, state, dry_run=False):
                 seen.update(fresh)
                 continue
             for key, ymd in sorted(fresh.items(), key=lambda kv: kv[1]):
+                claimed.add(key)
                 messages.append((build_date_message(site_nm, ymd, site_no),
                                  [key], booking_button(site_no, site_nm)))
             continue
@@ -917,7 +927,8 @@ def run_once(cfg, state, dry_run=False):
             else:
                 groups[key] = [row.get("movNm"), [row]]
 
-        fresh = {k: v for k, v in groups.items() if k not in seen}
+        fresh = {k: v for k, v in groups.items()
+                 if k not in seen and k not in claimed}
         if not fresh:
             continue
 
@@ -931,6 +942,7 @@ def run_once(cfg, state, dry_run=False):
 
         if unit == "movie":
             for key, (mov_nm, group) in fresh.items():
+                claimed.add(key)
                 messages.append((build_movie_message(site_nm, mov_nm, group, site_no),
                                  [key], booking_button(site_no, site_nm)))
         else:
@@ -940,6 +952,7 @@ def run_once(cfg, state, dry_run=False):
                 entry[0].extend(group)
                 entry[1].append(key)
             for mov_nm, (group, keys) in by_movie.items():
+                claimed.update(keys)
                 messages.append((build_schedule_message(site_nm, mov_nm, group, site_no),
                                  keys, booking_button(site_no, site_nm)))
 
