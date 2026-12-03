@@ -16,13 +16,31 @@ from __future__ import annotations
 
 import urllib.parse
 
+import json
+
 import cgv_api
 import megabox_api
 
 MEGABOX_PREFIX = "MB"
 
-# 어느 극장사든 '조회가 막혔다'는 이 둘 중 하나로 올라온다.
+# 어느 극장사든 '조회가 막혔다'(403)는 이 둘 중 하나로 올라온다.
 BLOCKED_ERRORS = (cgv_api.CloudflareBlocked, megabox_api.Blocked)
+
+# 한 지점 조회가 실패하는 모든 경우. 차단뿐 아니라 서버가 JSON 대신
+# HTML 오류 페이지를 주거나, 연결이 끊기거나, 응답이 깨진 것도 포함한다.
+#
+# 이게 없어서 사고가 났다. 2026-12-03, 메가박스가 예매 오픈 부하로
+# HTML 오류 페이지를 돌려줬는데 MegaboxError 는 Blocked 가 아니라서
+# 지점별 격리를 빠져나가 사이클 전체를 죽였다. 2시간 15분 동안 감시가
+# 멈췄고 그 사이에 어벤져스 예매가 열렸다.
+#
+# 부모 클래스로 잡는다. 자식(Blocked)만 잡으면 또 같은 일이 난다.
+SITE_ERRORS = (
+    cgv_api.CgvError,
+    megabox_api.MegaboxError,
+    OSError,                 # 연결 끊김·타임아웃(URLError, TimeoutError 포함)
+    json.JSONDecodeError,
+)
 
 
 def is_megabox(site):

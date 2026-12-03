@@ -653,6 +653,7 @@ def run_once(cfg, state, dry_run=False):
     blocked = {}          # site_no -> 403 예외. 그 지점만 건너뛴다.
     # 403 을 맞은 조회는 잠시 쉰다. 막힌 문을 5분마다 두드려봐야
     # 거절만 쌓이고, 그 사이 알림이 늦어지는 것도 아니다.
+    failed = set()        # 차단이 아닌 일시 실패. 쉬지 않고 바로 재시도한다.
     waiting = waiting_until(state)
     retry_at = {k: v.isoformat(timespec="seconds") for k, v in waiting.items()}
     backoff_until = (datetime.now(KST)
@@ -695,6 +696,14 @@ def run_once(cfg, state, dry_run=False):
                 playing = None
                 log("  예매 목록: 403 — {}까지 쉽니다".format(
                     backoff_until.strftime("%H:%M")))
+            except chains.SITE_ERRORS as exc:
+                # 차단이 아니라 일시 오류. 쉬지 않고 다음 점검에 바로
+                # 다시 시도한다. 예매가 열리는 순간에 서버가 흔들리는
+                # 일이 잦은데, 그때 쉬어버리면 오픈을 통째로 놓친다.
+                blocked["예매목록"] = exc
+                playing = None
+                log("  예매 목록: 조회 실패({}) — 이번만 건너뜁니다".format(
+                    type(exc).__name__))
         for target in (listing if playing is not None else []):
             tid = target_id(target)
             new_target = tid not in baselined
@@ -777,6 +786,17 @@ def run_once(cfg, state, dry_run=False):
                 if site_no in old_gates:
                     new_gates[site_no] = old_gates[site_no]
                 log("  {}: 게이트 403 — 이 지점만 건너뜁니다".format(label))
+                continue
+            except chains.SITE_ERRORS as exc:
+                # 차단이 아닌 실패(JSON 대신 HTML, 연결 끊김 등). 쉬지 않고
+                # 다음 점검에 바로 다시 시도한다. 이 가지가 없어서 2026-12-03
+                # 에 사이클 전체가 2시간 15분 동안 죽어 있었다.
+                blocked[site_no] = exc
+                failed.add(site_no)
+                if site_no in old_gates:
+                    new_gates[site_no] = old_gates[site_no]
+                log("  {}: 게이트 조회 실패({}) — 이번만 건너뜁니다".format(
+                    label, type(exc).__name__))
                 continue
         snap = new_gates[site_no]
         changed = old_gates.get(site_no) != snap
@@ -866,6 +886,12 @@ def run_once(cfg, state, dry_run=False):
                 log("  {}: 시간표 403 — {}까지 쉽니다".format(
                     label, backoff_until.strftime("%H:%M")))
                 continue
+            except chains.SITE_ERRORS as exc:
+                blocked[site_no] = exc
+                failed.add(site_no)
+                log("  {}: 시간표 조회 실패({}) — 이번만 건너뜁니다".format(
+                    label, type(exc).__name__))
+                continue
         all_rows = scanned[site_no]
         alive_movie_keys.update(movie_key(site_no, r) for r in all_rows)
 
@@ -934,6 +960,8 @@ def run_once(cfg, state, dry_run=False):
         # 어느 조회가 말썽인지 알 수 없다. 경고는 하루 한 번뿐이라 더욱
         # 그렇다. state 에 적어두면 아무 때나 들여다볼 수 있다.
         state["blocked_sites"] = sorted(blocked)
+        # 차단과 일시 실패를 갈라 적는다. 둘은 대응이 다르다.
+        state["failed_sites"] = sorted(failed)
         if note_blocked(cfg, state):
             messages.append((build_blocked_message(blocked, cfg), [], None))
         else:
@@ -944,6 +972,7 @@ def run_once(cfg, state, dry_run=False):
         # 키' 를 원격 값으로 남겨두기 때문에, 지우면 막혔던 기록이
         # 영원히 되살아난다. 빈 값은 제대로 전달된다.
         state["blocked_sites"] = []
+        state["failed_sites"] = []
 
     state["seen"] = sorted(prune_seen(seen, alive_movie_keys or None))
     state["gates"] = new_gates
@@ -1127,8 +1156,10 @@ def main():
     while True:
         try:
             cycle(cfg, args.dry_run)
-        except chains.BLOCKED_ERRORS as exc:
-            log("403 차단: {}".format(exc))
+        except chains.SITE_ERRORS as exc:
+            # 여기까지 올라오면 안 되지만, 올라와도 사이클만 끝내고
+            # 다음 트리거에서 다시 시도한다.
+            log("조회 실패: {}: {}".format(type(exc).__name__, str(exc)[:200]))
             if mark_blocked(cfg):
                 try:
                     notifier.send(

@@ -1489,6 +1489,72 @@ def test_block_backoff(fake):
           watcher.waiting_until({"blocked_until": {"0345": "말도안되는값"}}) == {})
 
 
+def test_site_error_does_not_kill_cycle(fake):
+    """메가박스가 JSON 대신 HTML 을 줘도 사이클이 죽으면 안 된다.
+
+    2026-12-03 에 실제로 터진 사고다. 메가박스가 예매 오픈 부하로 HTML
+    오류 페이지를 돌려줬는데, MegaboxError 가 Blocked 의 부모라서 지점별
+    격리(BLOCKED_ERRORS)를 빠져나가 사이클 전체를 죽였다. 2시간 15분 동안
+    감시가 멈췄고 그 사이에 어벤져스 예매가 열려 좋은 자리가 나갔다.
+    """
+    print("\n[30] 지점 오류가 사이클을 죽이면 안 된다")
+    fake.reset()
+
+    check("HTML 오류는 '차단' 이 아니다  <- 그래서 빠져나갔다",
+          not isinstance(megabox_api.MegaboxError("x"), chains.BLOCKED_ERRORS))
+    check("그래도 '지점 오류' 로는 잡힌다",
+          isinstance(megabox_api.MegaboxError("x"), chains.SITE_ERRORS))
+    for exc in (cgv_api.CgvError("x"), OSError("끊김"),
+                megabox_api.Blocked("403"), cgv_api.CloudflareBlocked("403")):
+        check("  {} 도 지점 오류로 잡힌다".format(type(exc).__name__),
+              isinstance(exc, chains.SITE_ERRORS))
+
+    mb = {"site_no": "MB7011", "site_nm": "동대구", "screen": "ALL",
+          "movie_keyword": "어벤져스", "notify": "schedule"}
+    cgv = {"site_no": "0345", "site_nm": "대구", "notify": "date",
+           "watch_date": DFAR}
+    fake.set("0345", D1, [row("0345", "M1", "오디세이", D1, "0800")])
+
+    html = megabox_api.MegaboxError(
+        "JSON 이 아닌 응답: b'<!doctype html>...'")
+    saved = (megabox_api.get_gate, megabox_api.get_schedules)
+    megabox_api.get_gate = lambda site: (_ for _ in ()).throw(html)
+    megabox_api.get_schedules = lambda site, ymd: []
+    try:
+        cfg = config(mb, cgv)
+        state = dict(fresh_state(), initialized=True,
+                     baselined=[watcher.target_id(mb), watcher.target_id(cgv)])
+        msgs, state = watcher.run_once(cfg, state, dry_run=True)
+
+        check("예외가 밖으로 안 나온다  <- 이게 사고의 전부였다", True)
+        check("CGV 대상은 그대로 처리된다",
+              "0345" in (state.get("gates") or {}), state.get("gates"))
+        check("실패한 지점이 기록된다",
+              state.get("failed_sites") == ["MB7011"], state.get("failed_sites"))
+
+        # 차단이 아니므로 쉬지 않는다. 다음 점검에 바로 다시 시도해야 한다.
+        check("일시 오류는 재시도 대기를 걸지 않는다"
+              "  <- 걸면 예매 오픈을 통째로 놓친다",
+              "MB7011" not in (state.get("blocked_until") or {}),
+              state.get("blocked_until"))
+
+        mb_calls = []
+        megabox_api.get_gate = lambda site: (_ for _ in ()).throw(html)
+        _msgs, state2 = watcher.run_once(cfg, dict(state), dry_run=True)
+        megabox_api.get_gate = lambda site: (mb_calls.append(site) or
+                                             {"screens": {}, "dates": [D1]})
+        megabox_api.get_schedules = lambda site, ymd: [
+            row("MB7011", "A1", "어벤져스: 둠스데이", D1, "1930")]
+        msgs, state3 = watcher.run_once(cfg, dict(state2), dry_run=True)
+        check("메가박스가 돌아오면 바로 다시 조회한다",
+              mb_calls == ["7011"], mb_calls)
+        check("돌아온 뒤 새 회차를 알린다",
+              any("어벤져스" in m[0] for m in msgs),
+              [m[0][:40] for m in msgs])
+    finally:
+        megabox_api.get_gate, megabox_api.get_schedules = saved
+
+
 def main():
     fake = FakeCgv().install()
     try:
@@ -1521,6 +1587,7 @@ def main():
         test_screen_failure_spares_dates(fake)
         test_listing_watch(fake)
         test_block_backoff(fake)
+        test_site_error_does_not_kill_cycle(fake)
     finally:
         fake.restore()
 
