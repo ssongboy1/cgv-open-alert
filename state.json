@@ -5,10 +5,14 @@
     "MB7011|돌비시네마|어벤져스|schedule"
   ],
   "block_warned": false,
-  "blocked": false,
-  "blocked_at": null,
-  "blocked_sites": [],
-  "blocked_until": {},
+  "blocked": true,
+  "blocked_at": "2026-12-04T11:35:33+09:00",
+  "blocked_sites": [
+    "예매목록"
+  ],
+  "blocked_until": {
+    "예매목록": "2026-12-04T11:50:30+09:00"
+  },
   "failed_sites": [],
   "gates": {
     "0089": {
@@ -99,9 +103,9 @@
   },
   "initialized": true,
   "last_block_warn": 1796336859.491921,
-  "last_full_scan": "2026-12-04T11:32:43+09:00",
-  "last_run": "2026-12-04T11:34:03+09:00",
-  "run_no": 84903,
+  "last_full_scan": "2026-12-04T11:38:43+09:00",
+  "last_run": "2026-12-04T11:39:10+09:00",
+  "run_no": 84907,
   "screen_counts": {},
   "seen": [
     "D|0089|20261205",
@@ -159,5 +163,5 @@
     "S|0345|아이맥스|3"
   ],
   "tg_draft": {},
-  "tg_offset": 261177748
+  "tg_offset": 261177752
 }
