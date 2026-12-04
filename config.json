@@ -1,30 +1,11 @@
 {
-  "targets": [
-    {
-      "site_no": "MB7011",
-      "site_nm": "대구신세계(동대구)",
-      "screen": "돌비시네마",
-      "movie_keyword": "어벤져스",
-      "notify": "schedule"
-    },
-    {
-      "notify": "listing",
-      "movie_keyword": "어벤져스"
-    },
-    {
-      "site_no": "MB7011",
-      "site_nm": "대구신세계(동대구)",
-      "screen": "ALL",
-      "movie_keyword": "어벤져스",
-      "notify": "schedule"
-    }
-  ],
+  "targets": [],
   "notify_on_first_run": false,
   "quiet_hours": {
     "start": 1,
     "end": 7,
     "slowdown": 10
   },
-  "full_scan_every_minutes": 5,
+  "full_scan_every_minutes": 30,
   "block_warn_hours": 24
 }
